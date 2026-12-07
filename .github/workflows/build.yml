@@ -1,0 +1,91 @@
+name: Build p3s KernelSU-Next kernel
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: p3s-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out kernel and submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential cpio flex libelf-dev libssl-dev lz4 python3 zip
+
+      - name: Install repository Clang toolchain
+        run: |
+          mkdir -p toolchain/clang-r547379
+          curl --fail --location --retry 3 \
+            https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r547379.tar.gz \
+            --output /tmp/clang-r547379.tar.gz
+          tar -xzf /tmp/clang-r547379.tar.gz -C toolchain/clang-r547379
+          echo "$GITHUB_WORKSPACE/toolchain/clang-r547379/bin" >> "$GITHUB_PATH"
+          toolchain/clang-r547379/bin/clang-20 --version
+
+      - name: Configure p3s with KernelSU-Next manual hooks
+        run: |
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 void_p3s_defconfig
+          scripts/kconfig/merge_config.sh -m -O out out/.config arch/arm64/configs/ksu.config
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+          grep -E '^CONFIG_KSU=y$|^CONFIG_KSU_MANUAL_HOOK=y$|^# CONFIG_KSU_KPROBES_HOOK is not set$' out/.config
+
+      - name: Build p3s kernel Image
+        run: make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 -j"$(nproc)" Image
+
+      - name: Package AnyKernel3 zip
+        run: |
+          test -s out/arch/arm64/boot/Image
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git anykernel3
+          cp out/arch/arm64/boot/Image anykernel3/Image
+          cat > anykernel3/anykernel.sh <<'AK3'
+          properties() { '
+          kernel.string=VoidKernel p3s with KernelSU-Next
+          do.devicecheck=1
+          do.modules=0
+          do.systemless=1
+          do.cleanup=1
+          do.cleanuponabort=0
+          device.name1=p3s
+          device.name2=SM-G998B
+          device.name3=
+          device.name4=
+          device.name5=
+          supported.versions=
+          supported.patchlevels=
+          supported.vendorpatchlevels=
+          '; }
+
+          BLOCK=boot;
+          IS_SLOT_DEVICE=auto;
+          RAMDISK_COMPRESSION=auto;
+          PATCH_VBMETA_FLAG=auto;
+          . tools/ak3-core.sh;
+          dump_boot;
+          write_boot;
+          AK3
+          (cd anykernel3 && zip -r -9 "../VoidKernel-p3s-KernelSU-Next-${GITHUB_SHA::7}.zip" . -x '.git/*')
+
+      - name: Upload kernel and flashable zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoidKernel-p3s-KernelSU-Next-${{ github.sha }}
+          path: |
+            out/arch/arm64/boot/Image
+            VoidKernel-p3s-KernelSU-Next-*.zip
+          if-no-files-found: error
+          retention-days: 14

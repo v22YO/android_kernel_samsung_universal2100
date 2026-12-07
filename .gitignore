@@ -13,5 +13,4 @@
 
 build/out
 toolchain
-.patch_applied_ksu_susfs
 .wireguard-fetch-lock

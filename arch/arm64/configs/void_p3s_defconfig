@@ -6582,15 +6582,10 @@ CONFIG_BATTERY_GKI=y
 # CONFIG_SENSORS_DUMP_DATA is not set
 
 #
-# KernelSU
-#
-# CONFIG_KSU is not set
-
-#
-# KernelSU - SUSFS
-#
-# end of KernelSU - SUSFS
-# end of KernelSU
+# KernelSU-Next (manual hooks; KSU_WITH_KPROBES is not a Kconfig symbol here)
+CONFIG_KSU=y
+CONFIG_KSU_MANUAL_HOOK=y
+# CONFIG_KSU_KPROBES_HOOK is not set
 # end of Device Drivers
 
 #

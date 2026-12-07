@@ -1,34 +1,5 @@
 #!/bin/bash
 
-PATCH_MARKER=".patch_applied_ksu_susfs"
-PATCH_FILE="$PWD/patches/patch-susfs.patch"
-PATCH_DIR="$PWD/KernelSU-Next"
-
-apply_ksu_susfs_patch() {
-    if [[ "$KSU_OPTION" == "y" ]]; then
-        if [ ! -f "$PATCH_MARKER" ]; then
-            echo "Applying SuSFS patch to KernelSU..."
-            patch -d "$PATCH_DIR" -p1 < "$PATCH_FILE" || {
-                echo "Failed to apply SuSFS patch!"
-                exit 1
-            }
-            touch "$PATCH_MARKER"
-        else
-            echo "SuSFS patch already applied. Skipping..."
-        fi
-    fi
-}
-
-if [[ "$KSU_OPTION" == "y" ]]; then
-    if [ ! -d "KernelSU-Next" ]; then
-        echo "KernelSU-Next not found. Initializing submodules..."
-        git submodule update --init --recursive || {
-            echo "Failed to initialize KernelSU-Next submodule!"
-            exit 1
-        }
-    fi
-fi
-
 abort()
 {
     cd -
@@ -118,7 +89,7 @@ p3s)
     exit
 esac
 
-if [ -z $KSU_OPTION ]; then
+if [ -z "$KSU_OPTION" ]; then
     read -p "Include KernelSU (y/N): " KSU_OPTION
 fi
 
@@ -149,7 +120,13 @@ build_kernel() {
     echo "Building kernel using "$KERNEL_DEFCONFIG""
     echo "Generating configuration file..."
     echo "-----------------------------------------------"
-    make ${MAKE_ARGS} -j$(nproc) $KERNEL_DEFCONFIG $KSU || abort
+    make ${MAKE_ARGS} -j$(nproc) $KERNEL_DEFCONFIG || abort
+    if [[ "$KSU_OPTION" == "y" ]]; then
+        scripts/kconfig/merge_config.sh -m -O out out/.config arch/arm64/configs/ksu.config || abort
+    else
+        scripts/config --file out/.config -d KSU -d KSU_MANUAL_HOOK -d KSU_KPROBES_HOOK || abort
+    fi
+    make ${MAKE_ARGS} -j$(nproc) olddefconfig || abort
 
     echo "Building kernel..."
     echo "-----------------------------------------------"
@@ -373,7 +350,10 @@ build_zip() {
     popd > /dev/null
 }
 
-apply_ksu_susfs_patch
+if [[ "$KSU_OPTION" == "y" ]] && [ ! -f "KernelSU-Next/kernel/Kconfig" ]; then
+    echo "KernelSU-Next is missing. Initialize the pinned submodule first."
+    exit 1
+fi
 build_kernel
 build_boot
 build_dtb
